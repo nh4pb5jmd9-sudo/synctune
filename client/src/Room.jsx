@@ -1,0 +1,247 @@
+import { useEffect, useRef, useState } from 'react';
+import { Play, Pause, SkipBack, SkipForward, Copy, Check, Search, Send, Crown, Plus, Trash2, Users } from 'lucide-react';
+import { socket, clientId, getName } from './lib';
+import Player from './Player';
+
+const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const EMOJI = ['❤️', '🔥', '😂', '👏', '🎶'];
+
+export default function Room({ roomId }) {
+  const [room, setRoom] = useState(null);
+  const [err, setErr] = useState('');
+  const [rtt, setRtt] = useState(null);
+  const [chat, setChat] = useState([]);
+  const [floats, setFloats] = useState([]);
+  const [copied, setCopied] = useState(false);
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState([]);
+  const [msg, setMsg] = useState('');
+  const [, tick] = useState(0);
+  const offset = useRef(0);
+  const serverNow = () => Date.now() + offset.current;
+
+  useEffect(() => {
+    // Offset orologio: si tiene la misura con RTT minimo (stima NTP semplificata)
+    const calibrate = async () => {
+      let best;
+      for (let i = 0; i < 5; i++) {
+        const t0 = Date.now();
+        const s = await new Promise((r) => socket.emit('clock', r));
+        const t1 = Date.now();
+        if (!best || t1 - t0 < best.rtt) best = { rtt: t1 - t0, off: s - (t0 + t1) / 2 };
+      }
+      offset.current = best.off;
+      setRtt(best.rtt);
+    };
+    const onConnect = async () => {
+      await calibrate();
+      socket.emit('join', { roomId, clientId, name: getName() }, (r) => r?.error && setErr(r.error));
+    };
+    const onReact = (e) => {
+      const id = Math.random();
+      setFloats((f) => [...f, { id, e, left: 5 + Math.random() * 85 }]);
+      setTimeout(() => setFloats((f) => f.filter((x) => x.id !== id)), 2500);
+    };
+    socket.on('connect', onConnect);
+    socket.on('state', setRoom);
+    socket.on('chat', (m) => setChat((c) => [...c.slice(-49), m]));
+    socket.on('react', onReact);
+    socket.connect();
+    const t = setInterval(() => tick((n) => n + 1), 500);
+    const c = setInterval(() => socket.connected && calibrate(), 30000);
+    return () => { socket.off(); socket.disconnect(); clearInterval(t); clearInterval(c); };
+  }, [roomId]);
+
+  const playing = !!room?.pb.playing;
+  useEffect(() => {
+    if (!playing || !navigator.wakeLock) return;
+    let lock;
+    const req = () => navigator.wakeLock.request('screen').then((l) => (lock = l)).catch(() => {});
+    req();
+    const vis = () => document.visibilityState === 'visible' && req();
+    document.addEventListener('visibilitychange', vis);
+    return () => { document.removeEventListener('visibilitychange', vis); lock?.release(); };
+  }, [playing]);
+
+  if (err) return <Center>{err} <a href="/" className="text-emerald-400 underline ml-2">Home</a></Center>;
+  if (!room) return <Center>Connessione alla stanza…</Center>;
+
+  const isHost = room.hostId === clientId;
+  const canControl = isHost || room.shared;
+  const track = room.queue[room.index];
+  const others = room.members.filter((m) => m.clientId !== clientId);
+  const dur = track?.duration || 0;
+  const cur = Math.min(dur || Infinity, Math.max(0, room.pb.position + (room.pb.playing ? ((serverNow() - room.pb.serverNow) / 1000) * room.pb.rate : 0)));
+  const act = (a) => canControl && socket.emit('act', a);
+
+  const doSearch = async (e) => {
+    e.preventDefault();
+    if (!q.trim()) return;
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+    setResults(r.ok ? await r.json() : []);
+  };
+  const copy = async () => {
+    if (navigator.share) {
+      try { await navigator.share({ title: 'SyncTune', text: 'Ascoltiamo musica insieme!', url: location.href }); return; } catch { return; }
+    }
+    await navigator.clipboard.writeText(location.href);
+    setCopied(true); setTimeout(() => setCopied(false), 1500);
+  };
+  const send = (e) => { e.preventDefault(); if (msg.trim()) socket.emit('chat', msg); setMsg(''); };
+
+  return (
+    <div className="min-h-dvh p-3 sm:p-4 lg:p-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] grid gap-4 lg:grid-cols-[1fr_380px] max-w-7xl mx-auto">
+      {/* Colonna principale */}
+      <section className="space-y-4 relative">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm">
+            <span className={`w-2.5 h-2.5 rounded-full ${others.length ? 'bg-emerald-400 animate-pulse' : 'bg-yellow-500'}`} />
+            {others.length ? `In ascolto con ${others.map((o) => o.name).join(', ')}` : 'In attesa che qualcuno si unisca…'}
+            {rtt != null && <span className="text-neutral-500">· ping {rtt} ms</span>}
+          </div>
+          <button onClick={copy} className="flex items-center gap-2 rounded-full bg-neutral-800 hover:bg-neutral-700 px-4 py-2 text-sm">
+            {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />} Invita
+          </button>
+        </header>
+
+        <Player
+          track={track}
+          pb={room.pb}
+          serverNow={serverNow}
+          onEnded={(qid) => canControl && socket.emit('ended', qid)}
+        />
+
+        <div className="pointer-events-none absolute inset-x-0 bottom-24 h-0">
+          {floats.map((f) => (
+            <span key={f.id} className="float-emoji absolute text-4xl" style={{ left: `${f.left}%` }}>{f.e}</span>
+          ))}
+        </div>
+
+        <div className="rounded-xl bg-neutral-900 p-4 space-y-3">
+          <div className="text-center">
+            <div className="text-xs uppercase tracking-widest text-emerald-400">{track ? 'In riproduzione' : 'Coda vuota'}</div>
+            <div className="mt-1 text-xl font-bold leading-tight">{track?.title || 'Aggiungi un brano alla coda'}</div>
+            {track && <div className="mt-1 text-xs text-neutral-500">aggiunto da {track.by}</div>}
+          </div>
+          <div className="flex items-center gap-3 text-xs text-neutral-400">
+            <span className="w-10 text-right">{fmt(cur)}</span>
+            <input
+              type="range" min={0} max={dur || 1} step={1} value={cur}
+              disabled={!canControl || !track}
+              onChange={(e) => act({ type: 'seek', t: Number(e.target.value) })}
+              className="flex-1 accent-emerald-500 disabled:opacity-60"
+            />
+            <span className="w-10">{fmt(dur)}</span>
+          </div>
+          <div className="flex items-center justify-center gap-4">
+            <button disabled={!canControl} onClick={() => act({ type: 'prev' })} className="p-3 disabled:opacity-30"><SkipBack /></button>
+            <button
+              disabled={!canControl || !track}
+              onClick={() => act({ type: room.pb.playing ? 'pause' : 'play' })}
+              className="w-14 h-14 rounded-full bg-white text-black grid place-items-center disabled:opacity-30"
+            >
+              {room.pb.playing ? <Pause /> : <Play />}
+            </button>
+            <button disabled={!canControl} onClick={() => act({ type: 'next' })} className="p-3 disabled:opacity-30"><SkipForward /></button>
+            <select
+              disabled={!canControl} value={room.pb.rate}
+              onChange={(e) => act({ type: 'rate', rate: Number(e.target.value) })}
+              className="bg-neutral-800 rounded px-2 py-1 text-sm disabled:opacity-30"
+            >
+              {[0.75, 1, 1.25, 1.5, 2].map((r) => <option key={r} value={r}>{r}x</option>)}
+            </select>
+          </div>
+          {!canControl && <p className="text-center text-xs text-neutral-500">Solo l'Host controlla la riproduzione.</p>}
+          <div className="flex justify-center gap-2">
+            {EMOJI.map((e) => (
+              <button key={e} onClick={() => socket.emit('react', e)} className="text-2xl p-1 active:scale-125 transition">{e}</button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Colonna laterale */}
+      <aside className="space-y-4">
+        {/* Pannello permessi */}
+        <div className="rounded-xl bg-neutral-900 p-4 space-y-3">
+          <div className="flex items-center gap-2 font-semibold">
+            <Crown className="w-4 h-4 text-yellow-400" /> {isHost ? 'Sei l\'Host' : 'Sei l\'Ospite'}
+            <span className="ml-auto flex items-center gap-1 text-xs text-neutral-400"><Users className="w-3 h-3" />{room.members.length}/2</span>
+          </div>
+          {isHost ? (
+            <>
+              <label className="flex items-center justify-between text-sm">
+                Modalità DJ condiviso
+                <input type="checkbox" checked={room.shared} onChange={() => socket.emit('toggleShared')} className="w-5 h-5 accent-emerald-500" />
+              </label>
+              {others.map((o) => (
+                <button
+                  key={o.clientId}
+                  onClick={() => confirm(`Cedere il ruolo di Host a ${o.name}?`) && socket.emit('transferHost', o.clientId)}
+                  className="w-full rounded-lg bg-neutral-800 hover:bg-neutral-700 py-2 text-sm"
+                >
+                  Cedi ruolo Host a {o.name}
+                </button>
+              ))}
+            </>
+          ) : (
+            <p className="text-sm text-neutral-400">{room.shared ? 'DJ condiviso attivo: puoi controllare la musica.' : 'Puoi solo ascoltare.'}</p>
+          )}
+        </div>
+
+        {/* Ricerca */}
+        {canControl && (
+          <div className="rounded-xl bg-neutral-900 p-4 space-y-3">
+            <form onSubmit={doSearch} className="flex gap-2">
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca su YouTube…" className="flex-1 rounded-full bg-neutral-800 px-4 py-2 text-sm outline-none" />
+              <button className="rounded-full bg-emerald-500 text-black p-2"><Search className="w-4 h-4" /></button>
+            </form>
+            <div className="max-h-56 overflow-y-auto space-y-2">
+              {results.map((r) => (
+                <button key={r.videoId} onClick={() => socket.emit('add', r)} className="w-full flex items-center gap-3 text-left hover:bg-neutral-800 rounded-lg p-1">
+                  <img src={r.thumb} className="w-16 h-10 rounded object-cover" />
+                  <span className="flex-1 text-sm line-clamp-2">{r.title}</span>
+                  <Plus className="w-4 h-4 shrink-0" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Coda */}
+        <div className="rounded-xl bg-neutral-900 p-4 space-y-2">
+          <h3 className="font-semibold">Coda ({room.queue.length})</h3>
+          <div className="max-h-56 overflow-y-auto space-y-1">
+            {room.queue.map((t, i) => (
+              <div key={t.qid} className={`flex items-center gap-2 rounded-lg p-1 ${i === room.index ? 'bg-emerald-500/20' : ''}`}>
+                <button disabled={!canControl} onClick={() => act({ type: 'select', index: i })} className="flex-1 flex items-center gap-3 text-left min-w-0">
+                  <img src={t.thumb} className="w-12 h-8 rounded object-cover" />
+                  <span className="min-w-0">
+                    <span className="block text-sm truncate">{t.title}</span>
+                    <span className="block text-xs text-neutral-500">aggiunto da {t.by}</span>
+                  </span>
+                </button>
+                {canControl && <button onClick={() => act({ type: 'remove', qid: t.qid })} className="p-1 text-neutral-500 hover:text-red-400"><Trash2 className="w-4 h-4" /></button>}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Chat */}
+        <div className="rounded-xl bg-neutral-900 p-4 space-y-2">
+          <div className="h-32 overflow-y-auto text-sm space-y-1">
+            {chat.map((m, i) => (
+              <div key={i}><b className="text-emerald-400">{m.name}:</b> {m.text}</div>
+            ))}
+          </div>
+          <form onSubmit={send} className="flex gap-2">
+            <input value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Scrivi un messaggio…" className="flex-1 rounded-full bg-neutral-800 px-4 py-2 text-sm outline-none" />
+            <button className="rounded-full bg-neutral-700 p-2"><Send className="w-4 h-4" /></button>
+          </form>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+const Center = ({ children }) => <div className="min-h-screen grid place-items-center text-neutral-300">{children}</div>;

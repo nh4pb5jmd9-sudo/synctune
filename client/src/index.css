@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+@keyframes floatup {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-260px); opacity: 0; }
+}
+.float-emoji { animation: floatup 2.5s ease-out forwards; }

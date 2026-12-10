@@ -1,0 +1,11 @@
+{
+  "name": "synctune-server",
+  "type": "module",
+  "scripts": { "dev": "node --watch index.js", "start": "node index.js" },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5",
+    "youtube-sr": "^4.3.11"
+  }
+}

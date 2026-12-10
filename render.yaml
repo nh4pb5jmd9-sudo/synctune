@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: synctune
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev --prefix client && npm install --prefix server && npm run build --prefix client
+    startCommand: npm start --prefix server
