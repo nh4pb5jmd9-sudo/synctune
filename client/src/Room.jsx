@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, Pause, SkipBack, SkipForward, Copy, Check, Search, Send, Crown, Plus, Trash2, Users } from 'lucide-react';
-import { socket, clientId, getName } from './lib';
+import { Play, Pause, SkipBack, SkipForward, Copy, Check, Search, Send, Crown, Plus, Trash2, Users, History as HistoryIcon } from 'lucide-react';
+import { socket, clientId, getName, addHistory } from './lib';
 import Player from './Player';
 
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -15,9 +15,16 @@ export default function Room({ roomId }) {
   const [copied, setCopied] = useState(false);
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [searchErr, setSearchErr] = useState('');
+  const [note, setNote] = useState('');
+  const [liveDur, setLiveDur] = useState(0);
+  const roomRef = useRef(null);
+  const listen = useRef({ qid: null, secs: 0, logged: false });
   const [msg, setMsg] = useState('');
   const [, tick] = useState(0);
   const offset = useRef(0);
+  roomRef.current = room;
   const serverNow = () => Date.now() + offset.current;
 
   useEffect(() => {
@@ -52,6 +59,20 @@ export default function Room({ roomId }) {
     return () => { socket.off(); socket.disconnect(); clearInterval(t); clearInterval(c); };
   }, [roomId]);
 
+  // Un brano entra in cronologia dopo 30 secondi di ascolto
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const r = roomRef.current;
+      const t = r?.queue[r.index];
+      if (!t || !r.pb.playing) return;
+      const l = listen.current;
+      if (l.qid !== t.qid) { listen.current = { qid: t.qid, secs: 0, logged: false }; return; }
+      l.secs++;
+      if (!l.logged && l.secs >= 30) { l.logged = true; addHistory(t); }
+    }, 1000);
+    return () => clearInterval(iv);
+  }, []);
+
   const playing = !!room?.pb.playing;
   useEffect(() => {
     if (!playing || !navigator.wakeLock) return;
@@ -70,15 +91,35 @@ export default function Room({ roomId }) {
   const canControl = isHost || room.shared;
   const track = room.queue[room.index];
   const others = room.members.filter((m) => m.clientId !== clientId);
-  const dur = track?.duration || 0;
+  const dur = track?.duration || liveDur;
   const cur = Math.min(dur || Infinity, Math.max(0, room.pb.position + (room.pb.playing ? ((serverNow() - room.pb.serverNow) / 1000) * room.pb.rate : 0)));
   const act = (a) => canControl && socket.emit('act', a);
 
+  const runSearch = async (query) => {
+    const r = await fetch('/api/search?q=' + encodeURIComponent(query));
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Ricerca non disponibile');
+    setResults(j);
+    if (!j.length) setSearchErr('Nessun risultato');
+  };
   const doSearch = async (e) => {
     e.preventDefault();
-    if (!q.trim()) return;
-    const r = await fetch('/api/search?q=' + encodeURIComponent(q));
-    setResults(r.ok ? await r.json() : []);
+    const text = q.trim();
+    if (!text) return;
+    setSearching(true); setSearchErr(''); setNote('');
+    try {
+      if (/^https?:\/\//i.test(text)) {
+        const r = await fetch('/api/resolve?url=' + encodeURIComponent(text));
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'Link non valido');
+        if (j.track) { socket.emit('add', j.track); setQ(''); setResults([]); setNote('Aggiunto: ' + j.track.title); return; }
+        setQ(j.suggest);
+        await runSearch(j.suggest);
+        setNote(`Link ${j.platform}: da lì non si può riprodurre, ecco i risultati su YouTube per "${j.suggest}"`);
+      } else await runSearch(text);
+    } catch (err) {
+      setResults([]); setSearchErr(err.message);
+    } finally { setSearching(false); }
   };
   const copy = async () => {
     if (navigator.share) {
@@ -99,15 +140,16 @@ export default function Room({ roomId }) {
             {others.length ? `In ascolto con ${others.map((o) => o.name).join(', ')}` : 'In attesa che qualcuno si unisca…'}
             {rtt != null && <span className="text-neutral-500">· ping {rtt} ms</span>}
           </div>
-          <button onClick={copy} className="flex items-center gap-2 rounded-full bg-neutral-800 hover:bg-neutral-700 px-4 py-2 text-sm">
+          <div className="flex gap-2"><a href="/history" className="flex items-center gap-2 rounded-full bg-neutral-800 hover:bg-neutral-700 px-4 py-2 text-sm"><HistoryIcon className="w-4 h-4" /> Cronologia</a><button onClick={copy} className="flex items-center gap-2 rounded-full bg-neutral-800 hover:bg-neutral-700 px-4 py-2 text-sm">
             {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />} Invita
-          </button>
+          </button></div>
         </header>
 
         <Player
           track={track}
           pb={room.pb}
           serverNow={serverNow}
+          onDuration={setLiveDur}
           onEnded={(qid) => canControl && socket.emit('ended', qid)}
         />
 
@@ -193,9 +235,12 @@ export default function Room({ roomId }) {
         {canControl && (
           <div className="rounded-xl bg-neutral-900 p-4 space-y-3">
             <form onSubmit={doSearch} className="flex gap-2">
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca su YouTube…" className="flex-1 rounded-full bg-neutral-800 px-4 py-2 text-sm outline-none" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca o incolla un link…" className="flex-1 rounded-full bg-neutral-800 px-4 py-2 text-sm outline-none" />
               <button className="rounded-full bg-emerald-500 text-black p-2"><Search className="w-4 h-4" /></button>
             </form>
+            {searching && <p className="text-sm text-neutral-400">Cerco…</p>}
+            {note && <p className="text-sm text-neutral-400">{note}</p>}
+            {searchErr && <p className="text-sm text-red-400">{searchErr}</p>}
             <div className="max-h-56 overflow-y-auto space-y-2">
               {results.map((r) => (
                 <button key={r.videoId} onClick={() => socket.emit('add', r)} className="w-full flex items-center gap-3 text-left hover:bg-neutral-800 rounded-lg p-1">

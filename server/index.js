@@ -6,7 +6,8 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
-import YouTube from 'youtube-sr';
+import * as yt from 'youtube-sr';
+const YouTube = yt.YouTube ?? yt.default?.YouTube ?? yt.default;
 
 const PORT = process.env.PORT || 3001;
 const MAX_USERS = 2;
@@ -43,7 +44,7 @@ function go(r, i) {
     return;
   }
   r.index = i;
-  r.pb = { playing: true, position: 0, at: now(), rate: r.pb.rate };
+  r.pb = { playing: true, position: r.queue[i].start || 0, at: now(), rate: r.pb.rate };
 }
 
 // ---------- REST ----------
@@ -61,23 +62,114 @@ app.post('/api/rooms', (req, res) => {
   res.json({ id });
 });
 
+const isoToSec = (d = '') => {
+  const m = d.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0;
+};
+
+// Metodo 1 (consigliato): API ufficiale YouTube Data v3, serve YOUTUBE_API_KEY
+async function apiSearch(q) {
+  const key = process.env.YOUTUBE_API_KEY;
+  const base = 'https://www.googleapis.com/youtube/v3';
+  const s = await (await fetch(`${base}/search?part=snippet&type=video&videoEmbeddable=true&maxResults=8&q=${encodeURIComponent(q)}&key=${key}`)).json();
+  if (s.error) throw new Error(s.error.message);
+  const ids = (s.items || []).map((i) => i.id.videoId).join(',');
+  if (!ids) return [];
+  const d = await (await fetch(`${base}/videos?part=snippet,contentDetails&id=${ids}&key=${key}`)).json();
+  if (d.error) throw new Error(d.error.message);
+  return d.items.map((v) => ({
+    videoId: v.id,
+    title: v.snippet.title,
+    channel: v.snippet.channelTitle,
+    thumb: v.snippet.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
+    duration: isoToSec(v.contentDetails.duration),
+    tags: (v.snippet.tags || []).slice(0, 10),
+  }));
+}
+
+// Metodo 2 (senza chiave): scraping, può essere bloccato dai server in hosting
+async function scrapeSearch(q) {
+  const list = await YouTube.search(q, { limit: 8, type: 'video' });
+  return list.map((v) => ({
+    videoId: v.id,
+    title: v.title,
+    channel: v.channel?.name || '',
+    thumb: v.thumbnail?.url || `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
+    duration: Math.round((v.duration || 0) / 1000),
+    tags: [],
+  }));
+}
+
 app.get('/api/search', async (req, res) => {
-  try {
-    const q = String(req.query.q || '').trim();
-    if (!q) return res.json([]);
-    const list = await YouTube.search(q, { limit: 8, type: 'video' });
-    res.json(
-      list.map((v) => ({
-        videoId: v.id,
-        title: v.title,
-        channel: v.channel?.name || '',
-        thumb: v.thumbnail?.url || `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
-        duration: Math.round((v.duration || 0) / 1000),
-      }))
-    );
-  } catch (e) {
-    res.status(500).json({ error: 'Ricerca non disponibile' });
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json([]);
+  const hasKey = !!process.env.YOUTUBE_API_KEY;
+  let apiErr = '';
+  if (hasKey) {
+    try { return res.json(await apiSearch(q)); } catch (e) { apiErr = e.message; console.error('Ricerca API:', e.message); }
   }
+  try { return res.json(await scrapeSearch(q)); } catch (e) { console.error('Ricerca scraping:', e.message); }
+  res.status(502).json({
+    error: hasKey ? `Ricerca non disponibile (${apiErr})` : 'Ricerca non disponibile: manca la chiave YouTube (YOUTUBE_API_KEY)',
+  });
+});
+
+// ---------- Incolla un link: nessuna chiave API necessaria ----------
+const ytId = (u) => {
+  try {
+    const x = new URL(u);
+    if (x.hostname === 'youtu.be') return x.pathname.slice(1, 12);
+    if (/(^|\.)youtube\.com$/.test(x.hostname)) {
+      if (x.pathname === '/watch') return x.searchParams.get('v');
+      const m = x.pathname.match(/^\/(shorts|embed|live)\/([\w-]{11})/);
+      if (m) return m[2];
+    }
+  } catch {}
+  return null;
+};
+// "83", "83s" oppure "1m23s" -> secondi
+const toSec = (t = '') => {
+  if (/^\d+$/.test(t)) return +t;
+  const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+  return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0;
+};
+
+app.get('/api/resolve', async (req, res) => {
+  const url = String(req.query.url || '').trim();
+  let x;
+  try { x = new URL(url); } catch { return res.status(400).json({ error: 'Link non valido' }); }
+  const id = ytId(url);
+  if (id) {
+    try {
+      const o = await (await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id))).json();
+      return res.json({
+        track: {
+          videoId: id,
+          title: o.title,
+          channel: o.author_name || '',
+          thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+          duration: 0,
+          tags: [],
+          start: toSec(x.searchParams.get('t') || x.searchParams.get('start') || ''),
+        },
+      });
+    } catch {
+      return res.status(404).json({ error: 'Video non trovato o non riproducibile qui' });
+    }
+  }
+  // Spotify e Apple Music non si possono riprodurre senza account: ricaviamo solo il titolo per cercarlo su YouTube
+  if (/(^|\.)spotify\.com$/.test(x.hostname)) {
+    try {
+      const o = await (await fetch('https://open.spotify.com/oembed?url=' + encodeURIComponent(url))).json();
+      if (o.title) return res.json({ suggest: o.title, platform: 'Spotify' });
+    } catch {}
+  }
+  if (/(^|\.)music\.apple\.com$/.test(x.hostname)) {
+    const seg = x.pathname.split('/').filter(Boolean);
+    const i = Math.max(seg.indexOf('song'), seg.indexOf('album'));
+    if (i >= 0 && seg[i + 1]) return res.json({ suggest: decodeURIComponent(seg[i + 1]).replace(/-/g, ' '), platform: 'Apple Music' });
+  }
+  res.status(422).json({ error: 'Link non supportato: incolla un link di YouTube.' });
 });
 
 // ---------- Socket.io ----------
@@ -134,7 +226,10 @@ io.on('connection', (s) => {
       videoId: String(t.videoId),
       title: String(t.title || '').slice(0, 200),
       thumb: t.thumb,
+      channel: String(t.channel || '').slice(0, 80),
+      tags: Array.isArray(t.tags) ? t.tags.slice(0, 10).map(String) : [],
       duration: Number(t.duration) || 0,
+      start: Math.max(0, Number(t.start) || 0),
       by: me(r)?.name || 'Ospite',
     });
     if (r.index === -1) go(r, 0);

@@ -39,6 +39,7 @@ export default function Home() {
         >
           Crea una stanza
         </button>
+        <a href="/history" className="block text-sm text-emerald-400 underline">La mia cronologia e i riepiloghi mensili</a>
         <p className="text-xs text-neutral-500">Riceverai un link da inviare all'amico: la stanza resta sempre attiva.</p>
       </div>
     </main>

@@ -12,12 +12,14 @@ const loadYT = () =>
   }));
 
 // Player YouTube pilotato solo dallo stato del server (nessun controllo nativo => nessun "eco" di eventi)
-export default function Player({ track, pb, serverNow, onEnded }) {
+export default function Player({ track, pb, serverNow, onEnded, onDuration }) {
   const wrap = useRef();
   const yt = useRef();
   const ready = useRef(false);
   const loaded = useRef({ qid: null, at: 0 });
   const [blocked, setBlocked] = useState(false);
+  const durRef = useRef();
+  durRef.current = onDuration;
 
   const target = () => (pb.playing ? pb.position + ((serverNow() - pb.serverNow) / 1000) * pb.rate : pb.position);
 
@@ -25,6 +27,8 @@ export default function Player({ track, pb, serverNow, onEnded }) {
     const p = yt.current;
     if (!ready.current || !p) return;
     if (!track) { p.stopVideo(); loaded.current.qid = null; return; }
+    const d = p.getDuration?.();
+    if (d > 0) durRef.current?.(d);
     const want = Math.max(0, target());
     if (loaded.current.qid !== track.qid) {
       loaded.current = { qid: track.qid, at: Date.now() };
