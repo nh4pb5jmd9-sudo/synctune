@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, Pause, SkipBack, SkipForward, Copy, Check, Search, Send, Crown, Plus, Trash2, Users, History as HistoryIcon } from 'lucide-react';
-import { socket, clientId, getName, addHistory } from './lib';
+import { Play, Pause, SkipBack, SkipForward, Copy, Check, Search, Send, Crown, Plus, Trash2, Users, Bookmark, History as HistoryIcon } from 'lucide-react';
+import { socket, clientId, getName, setName, hasName, addHistory } from './lib';
+import { usePlaylists, PlaylistPanel } from './Playlists';
 import Player from './Player';
 
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const EMOJI = ['❤️', '🔥', '😂', '👏', '🎶'];
 
-export default function Room({ roomId }) {
+function RoomInner({ roomId, name }) {
+  const pl = usePlaylists(name);
+  const [plNote, setPlNote] = useState('');
   const [room, setRoom] = useState(null);
   const [err, setErr] = useState('');
   const [rtt, setRtt] = useState(null);
@@ -18,6 +21,7 @@ export default function Room({ roomId }) {
   const [searching, setSearching] = useState(false);
   const [searchErr, setSearchErr] = useState('');
   const [note, setNote] = useState('');
+  const [online, setOnline] = useState(false);
   const [liveDur, setLiveDur] = useState(0);
   const roomRef = useRef(null);
   const listen = useRef({ qid: null, secs: 0, logged: false });
@@ -31,19 +35,27 @@ export default function Room({ roomId }) {
     // Offset orologio: si tiene la misura con RTT minimo (stima NTP semplificata)
     const calibrate = async () => {
       let best;
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 5 && socket.connected; i++) {
         const t0 = Date.now();
-        const s = await new Promise((r) => socket.emit('clock', r));
+        const s = await socket.timeout(3000).emitWithAck('clock').catch(() => null);
         const t1 = Date.now();
+        if (s == null) continue;
         if (!best || t1 - t0 < best.rtt) best = { rtt: t1 - t0, off: s - (t0 + t1) / 2 };
       }
-      offset.current = best.off;
-      setRtt(best.rtt);
+      if (best) { offset.current = best.off; setRtt(best.rtt); }
     };
-    const onConnect = async () => {
-      await calibrate();
+    // Si entra subito in stanza; la calibrazione dell'orologio avviene dopo, senza bloccare nulla
+    const onConnect = () => {
+      setOnline(true);
       socket.emit('join', { roomId, clientId, name: getName() }, (r) => r?.error && setErr(r.error));
+      calibrate();
     };
+    const pull = () => (socket.connected ? socket.emit('sync') : socket.connect());
+    const vis = () => document.visibilityState === 'visible' && pull();
+    document.addEventListener('visibilitychange', vis);
+    window.addEventListener('online', pull);
+    const p = setInterval(pull, 10000);
+    socket.on('disconnect', () => setOnline(false));
     const onReact = (e) => {
       const id = Math.random();
       setFloats((f) => [...f, { id, e, left: 5 + Math.random() * 85 }]);
@@ -56,7 +68,10 @@ export default function Room({ roomId }) {
     socket.connect();
     const t = setInterval(() => tick((n) => n + 1), 500);
     const c = setInterval(() => socket.connected && calibrate(), 30000);
-    return () => { socket.off(); socket.disconnect(); clearInterval(t); clearInterval(c); };
+    return () => {
+      socket.off(); socket.disconnect(); clearInterval(t); clearInterval(c); clearInterval(p);
+      document.removeEventListener('visibilitychange', vis); window.removeEventListener('online', pull);
+    };
   }, [roomId]);
 
   // Un brano entra in cronologia dopo 30 secondi di ascolto
@@ -95,6 +110,11 @@ export default function Room({ roomId }) {
   const cur = Math.min(dur || Infinity, Math.max(0, room.pb.position + (room.pb.playing ? ((serverNow() - room.pb.serverNow) / 1000) * room.pb.rate : 0)));
   const act = (a) => canControl && socket.emit('act', a);
 
+  const save = (t) => {
+    if (!pl.active) { setPlNote('Crea prima una playlist qui sotto'); }
+    else { const r = pl.addTrack(t); setPlNote(r === 'dup' ? 'Già nella playlist' : `Salvato in "${pl.active.name}"`); }
+    setTimeout(() => setPlNote(''), 2500);
+  };
   const runSearch = async (query) => {
     const r = await fetch('/api/search?q=' + encodeURIComponent(query));
     const j = await r.json();
@@ -136,8 +156,8 @@ export default function Room({ roomId }) {
       <section className="space-y-4 relative">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm">
-            <span className={`w-2.5 h-2.5 rounded-full ${others.length ? 'bg-emerald-400 animate-pulse' : 'bg-yellow-500'}`} />
-            {others.length ? `In ascolto con ${others.map((o) => o.name).join(', ')}` : 'In attesa che qualcuno si unisca…'}
+            <span className={`w-2.5 h-2.5 rounded-full ${!online ? 'bg-red-500 animate-pulse' : others.length ? 'bg-emerald-400 animate-pulse' : 'bg-yellow-500'}`} />
+            {!online ? 'Connessione persa, riconnessione…' : others.length ? `In ascolto con ${others.map((o) => o.name).join(', ')}` : 'In attesa che qualcuno si unisca…'}
             {rtt != null && <span className="text-neutral-500">· ping {rtt} ms</span>}
           </div>
           <div className="flex gap-2"><a href="/history" className="flex items-center gap-2 rounded-full bg-neutral-800 hover:bg-neutral-700 px-4 py-2 text-sm"><HistoryIcon className="w-4 h-4" /> Cronologia</a><button onClick={copy} className="flex items-center gap-2 rounded-full bg-neutral-800 hover:bg-neutral-700 px-4 py-2 text-sm">
@@ -208,7 +228,7 @@ export default function Room({ roomId }) {
         <div className="rounded-xl bg-neutral-900 p-4 space-y-3">
           <div className="flex items-center gap-2 font-semibold">
             <Crown className="w-4 h-4 text-yellow-400" /> {isHost ? 'Sei l\'Host' : 'Sei l\'Ospite'}
-            <span className="ml-auto flex items-center gap-1 text-xs text-neutral-400"><Users className="w-3 h-3" />{room.members.length}/2</span>
+            <span className="ml-auto flex items-center gap-1 text-xs text-neutral-400"><Users className="w-3 h-3" />{room.members.length}/{room.max || 5}</span>
           </div>
           {isHost ? (
             <>
@@ -243,11 +263,14 @@ export default function Room({ roomId }) {
             {searchErr && <p className="text-sm text-red-400">{searchErr}</p>}
             <div className="max-h-56 overflow-y-auto space-y-2">
               {results.map((r) => (
-                <button key={r.videoId} onClick={() => socket.emit('add', r)} className="w-full flex items-center gap-3 text-left hover:bg-neutral-800 rounded-lg p-1">
-                  <img src={r.thumb} className="w-16 h-10 rounded object-cover" />
-                  <span className="flex-1 text-sm line-clamp-2">{r.title}</span>
-                  <Plus className="w-4 h-4 shrink-0" />
-                </button>
+                <div key={r.videoId} className="flex items-center gap-1 rounded-lg p-1 hover:bg-neutral-800">
+                  <button onClick={() => socket.emit('add', r)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                    <img src={r.thumb} className="w-16 h-10 rounded object-cover" />
+                    <span className="flex-1 text-sm line-clamp-2">{r.title}</span>
+                    <Plus className="w-4 h-4 shrink-0" />
+                  </button>
+                  <button onClick={() => save(r)} title="Salva nella playlist" className="p-2 text-neutral-400 hover:text-emerald-400"><Bookmark className="w-4 h-4" /></button>
+                </div>
               ))}
             </div>
           </div>
@@ -266,11 +289,14 @@ export default function Room({ roomId }) {
                     <span className="block text-xs text-neutral-500">aggiunto da {t.by}</span>
                   </span>
                 </button>
+                <button onClick={() => save(t)} title="Salva nella playlist" className="p-1 text-neutral-500 hover:text-emerald-400"><Bookmark className="w-4 h-4" /></button>
                 {canControl && <button onClick={() => act({ type: 'remove', qid: t.qid })} className="p-1 text-neutral-500 hover:text-red-400"><Trash2 className="w-4 h-4" /></button>}
               </div>
             ))}
           </div>
         </div>
+
+        <PlaylistPanel pl={pl} name={name} note={plNote} canControl={canControl} onQueue={(tracks) => tracks.slice(0, 50).forEach((t) => socket.emit('add', t))} />
 
         {/* Chat */}
         <div className="rounded-xl bg-neutral-900 p-4 space-y-2">
@@ -290,3 +316,23 @@ export default function Room({ roomId }) {
 }
 
 const Center = ({ children }) => <div className="min-h-screen grid place-items-center text-neutral-300">{children}</div>;
+
+// Chi arriva da un link di invito deve prima dire come si chiama (serve per chat, cronologia e playlist)
+export default function Room({ roomId }) {
+  const [name, setN] = useState(hasName() ? getName() : '');
+  if (!name) return <NamePrompt onDone={(n) => { setName(n); setN(n); }} />;
+  return <RoomInner roomId={roomId} name={name} />;
+}
+
+function NamePrompt({ onDone }) {
+  const [v, setV] = useState('');
+  return (
+    <main className="grid min-h-dvh place-items-center p-6">
+      <form onSubmit={(e) => { e.preventDefault(); if (v.trim()) onDone(v.trim().slice(0, 24)); }} className="w-full max-w-sm space-y-4 text-center">
+        <h1 className="text-2xl font-bold">Come ti chiami?</h1>
+        <input autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder="Il tuo nome" className="w-full rounded-full bg-neutral-800 px-5 py-3 outline-none focus:ring-2 ring-emerald-500" />
+        <button className="w-full rounded-full bg-emerald-500 py-3 font-semibold text-black">Entra nella stanza</button>
+      </form>
+    </main>
+  );
+}

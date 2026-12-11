@@ -1,6 +1,6 @@
 import { io } from 'socket.io-client';
 
-export const socket = io({ autoConnect: false });
+export const socket = io({ autoConnect: false, transports: ['websocket', 'polling'], reconnectionDelayMax: 3000 });
 
 export const clientId = (() => {
   let v = localStorage.getItem('st_cid');
@@ -40,3 +40,16 @@ export function addHistory(t) {
   try { localStorage.setItem(HKEY, JSON.stringify(h.slice(-3000))); } catch {}
 }
 export const clearHistory = () => localStorage.removeItem(HKEY);
+
+export const hasName = () => !!localStorage.getItem('st_name');
+
+// ---------- Playlist personali (salvate su questo dispositivo, divise per nome) ----------
+const PKEY = 'st_playlists';
+const norm = (n) => (n || '').trim().toLowerCase();
+const readAll = () => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } };
+export const getPlaylists = (name) => readAll()[norm(name)] || [];
+export const savePlaylists = (name, list) => {
+  const o = readAll();
+  o[norm(name)] = list;
+  try { localStorage.setItem(PKEY, JSON.stringify(o)); } catch {}
+};

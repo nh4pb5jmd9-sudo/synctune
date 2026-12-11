@@ -10,12 +10,13 @@ import * as yt from 'youtube-sr';
 const YouTube = yt.YouTube ?? yt.default?.YouTube ?? yt.default;
 
 const PORT = process.env.PORT || 3001;
-const MAX_USERS = 2;
+const MAX_USERS = 5;
 const app = express();
 app.use(cors());
 app.use(express.json());
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+// Heartbeat più frequente: i proxy di hosting chiudono le connessioni inattive e così ce ne accorgiamo subito
+const io = new Server(server, { cors: { origin: '*' }, pingInterval: 10000, pingTimeout: 10000 });
 
 // ---------- Stato stanze (in memoria, sempre attive finché il server gira) ----------
 const rooms = new Map();
@@ -30,6 +31,7 @@ function publicState(r) {
     id: r.id,
     hostId: r.hostId,
     shared: r.shared,
+    max: MAX_USERS,
     members: [...seen.values()],
     queue: r.queue,
     index: r.index,
@@ -48,6 +50,7 @@ function go(r, i) {
 }
 
 // ---------- REST ----------
+app.get('/health', (_, res) => res.send('ok')); // per tenere sveglio il server con un monitor esterno
 app.post('/api/rooms', (req, res) => {
   const id = crypto.randomUUID().slice(0, 8);
   rooms.set(id, {
@@ -181,11 +184,14 @@ io.on('connection', (s) => {
   // Ping per calcolare l'offset orologio client/server
   s.on('clock', (cb) => typeof cb === 'function' && cb(Date.now()));
 
+  // Il client chiede lo stato attuale (dopo una riconnessione o ogni 10 secondi): recupera eventuali messaggi persi
+  s.on('sync', () => { const r = ctx(); if (r) s.emit('state', publicState(r)); });
+
   s.on('join', ({ roomId, clientId, name }, cb) => {
     const r = rooms.get(roomId);
     if (!r) return cb?.({ error: 'Stanza non trovata' });
     const ids = new Set([...r.members.values()].map((m) => m.clientId));
-    if (!ids.has(clientId) && ids.size >= MAX_USERS) return cb?.({ error: 'Stanza piena (max 2 persone)' });
+    if (!ids.has(clientId) && ids.size >= MAX_USERS) return cb?.({ error: `Stanza piena (max ${MAX_USERS} persone)` });
     s.data = { roomId, clientId };
     s.join(roomId);
     r.members.set(s.id, { clientId, name: String(name || 'Ospite').slice(0, 24) });

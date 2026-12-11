@@ -23,7 +23,9 @@ export default function Player({ track, pb, serverNow, onEnded, onDuration }) {
 
   const target = () => (pb.playing ? pb.position + ((serverNow() - pb.serverNow) / 1000) * pb.rate : pb.position);
 
-  const sync = () => {
+  const lastSeek = useRef(0);
+  const seek = (p, t) => { lastSeek.current = Date.now(); p.seekTo(t, true); };
+  const sync = (force = false) => {
     const p = yt.current;
     if (!ready.current || !p) return;
     if (!track) { p.stopVideo(); loaded.current.qid = null; return; }
@@ -34,16 +36,19 @@ export default function Player({ track, pb, serverNow, onEnded, onDuration }) {
       loaded.current = { qid: track.qid, at: Date.now() };
       p.loadVideoById(track.videoId, want);
     }
-    p.setPlaybackRate(pb.rate);
+    if (p.getPlaybackRate?.() !== pb.rate) p.setPlaybackRate(pb.rate);
     const grace = Date.now() - loaded.current.at < 1500;
+    const st = p.getPlayerState();
     const cur = p.getCurrentTime?.() ?? 0;
+    // Nessuna correzione mentre sta caricando o subito dopo un salto: evita blocchi a catena con connessione lenta
+    const calm = force || (st !== 3 && Date.now() - lastSeek.current > 4000);
     if (pb.playing) {
-      if (!grace && Math.abs(cur - want) > 0.8) p.seekTo(want, true);
-      if (p.getPlayerState() !== 1 && p.getPlayerState() !== 3) p.playVideo();
-      setBlocked(!grace && ![1, 3].includes(p.getPlayerState()));
+      if (!grace && calm && Math.abs(cur - want) > (force ? 0.8 : 1.2)) seek(p, want);
+      if (st !== 1 && st !== 3) p.playVideo();
+      setBlocked(!grace && ![1, 3].includes(st));
     } else {
       p.pauseVideo();
-      if (!grace && Math.abs(cur - want) > 0.3) p.seekTo(want, true);
+      if (!grace && calm && Math.abs(cur - want) > 0.3) seek(p, want);
       setBlocked(false);
     }
   };
@@ -72,7 +77,7 @@ export default function Player({ track, pb, serverNow, onEnded, onDuration }) {
     return () => { dead = true; clearInterval(iv); yt.current?.destroy?.(); };
   }, []);
 
-  useEffect(() => { sync(); }, [track?.qid, pb]);
+  useEffect(() => { sync(true); }, [track?.qid, pb]);
 
   // Solo audio: l'iframe YouTube resta fuori schermo (200x200), a video si vede solo la copertina
   return (
