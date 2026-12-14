@@ -29,7 +29,7 @@ export default function History() {
       <button onClick={() => history.back()} className="flex items-center gap-2 text-sm text-neutral-400"><ArrowLeft className="h-4 w-4" /> Indietro</button>
       <h1 className="text-2xl font-bold">La tua cronologia</h1>
 
-      <div className="flex items-center justify-between rounded-xl bg-neutral-900 p-3">
+      <div className="flex items-center justify-between glass p-3">
         <button onClick={() => setM(m - 1)} className="p-2"><ChevronLeft /></button>
         <span className="font-semibold capitalize">{label(m)}</span>
         <button onClick={() => setM(Math.min(nowM, m + 1))} className="p-2"><ChevronRight /></button>
@@ -40,11 +40,11 @@ export default function History() {
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-xl bg-neutral-900 p-4">
+            <div className="glass p-4">
               <div className="text-xs uppercase tracking-widest text-neutral-500">Ascolti</div>
               <div className="mt-1 text-3xl font-bold">{items.length}</div>
             </div>
-            <div className="rounded-xl bg-neutral-900 p-4 sm:col-span-2">
+            <div className="glass p-4 sm:col-span-2">
               <div className="text-xs uppercase tracking-widest text-emerald-400">Canzone più ascoltata</div>
               <div className="mt-2 flex items-center gap-3">
                 <img src={bestSong.thumb} className="h-12 w-12 rounded object-cover" />
@@ -56,20 +56,20 @@ export default function History() {
             </div>
           </div>
 
-          <div className="space-y-2 rounded-xl bg-neutral-900 p-4">
+          <div className="space-y-2 glass p-4">
             <div className="text-xs uppercase tracking-widest text-emerald-400">Stile più ascoltato</div>
             <div className="text-xl font-bold">{bestGenre[0]}</div>
             {genres.map(([g, n]) => (
               <div key={g} className="flex items-center gap-2 text-sm">
                 <span className="w-40 truncate text-neutral-300">{g}</span>
-                <div className="h-2 flex-1 rounded bg-neutral-800"><div className="h-2 rounded bg-emerald-500" style={{ width: `${(n / items.length) * 100}%` }} /></div>
+                <div className="h-2 flex-1 rounded bg-white/10"><div className="h-2 rounded bg-emerald-500" style={{ width: `${(n / items.length) * 100}%` }} /></div>
                 <span className="w-10 text-right text-neutral-500">{Math.round((n / items.length) * 100)}%</span>
               </div>
             ))}
             <p className="pt-1 text-xs text-neutral-600">Lo stile è stimato da titolo, canale e tag del video, quindi può non essere preciso.</p>
           </div>
 
-          <div className="space-y-1 rounded-xl bg-neutral-900 p-4">
+          <div className="space-y-1 glass p-4">
             <h2 className="mb-2 font-semibold">Cronologia</h2>
             {items.map((h, i) => (
               <div key={i} className="flex items-center gap-3 py-1">

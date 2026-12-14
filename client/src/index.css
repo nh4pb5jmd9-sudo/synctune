@@ -1,5 +1,24 @@
 @import "tailwindcss";
 
+body {
+  min-height: 100dvh;
+  background-color: #080d0a;
+  background-image:
+    radial-gradient(1100px 600px at 85% -10%, rgba(101, 140, 52, 0.45), transparent 60%),
+    radial-gradient(900px 600px at -10% 105%, rgba(16, 120, 70, 0.4), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* Pannelli in vetro */
+.glass {
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 1.5rem;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(30, 215, 96, 0.06);
+}
+
 @keyframes floatup {
   from { transform: translateY(0); opacity: 1; }
   to { transform: translateY(-260px); opacity: 0; }

@@ -31,6 +31,7 @@ function publicState(r) {
     id: r.id,
     hostId: r.hostId,
     shared: r.shared,
+    autoplay: r.autoplay,
     max: MAX_USERS,
     members: [...seen.values()],
     queue: r.queue,
@@ -57,6 +58,8 @@ app.post('/api/rooms', (req, res) => {
     id,
     hostId: req.body.clientId,
     shared: false,
+    autoplay: true,
+    suggesting: false,
     members: new Map(),
     queue: [],
     index: -1,
@@ -116,6 +119,38 @@ app.get('/api/search', async (req, res) => {
     error: hasKey ? `Ricerca non disponibile (${apiErr})` : 'Ricerca non disponibile: manca la chiave YouTube (YOUTUBE_API_KEY)',
   });
 });
+
+// ---------- Brano suggerito (cerca altri brani dello stesso artista, mai già in coda) ----------
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+async function searchAny(q) {
+  if (process.env.YOUTUBE_API_KEY) {
+    try { return await apiSearch(q); } catch (e) { console.error('API:', e.message); }
+  }
+  return scrapeSearch(q);
+}
+const guessArtist = (t) => {
+  const parts = t.title.split(/\s[-–—]\s/);
+  if (parts.length > 1) return parts[0].trim();
+  return (t.channel || '').replace(/VEVO$/i, '').replace(/\s*-\s*Topic$/i, '').trim() || t.title;
+};
+async function suggest(r) {
+  const cur = r.queue[r.index];
+  if (!cur) return null;
+  const used = new Set(r.queue.map((t) => t.videoId));
+  const artist = guessArtist(cur);
+  for (const q of [`${artist} songs`, `${artist} best songs`, cur.title]) {
+    let list = [];
+    try { list = await withTimeout(searchAny(q), 6000); } catch { continue; }
+    const v = list.find((x) => !used.has(x.videoId) && (!x.duration || (x.duration >= 60 && x.duration <= 600)));
+    if (v) {
+      return {
+        qid: crypto.randomUUID().slice(0, 8), videoId: v.videoId, title: v.title, thumb: v.thumb,
+        channel: v.channel, duration: v.duration || 0, tags: v.tags || [], by: 'Suggerito', start: 0,
+      };
+    }
+  }
+  return null;
+}
 
 // ---------- Incolla un link: nessuna chiave API necessaria ----------
 const ytId = (u) => {
@@ -243,9 +278,19 @@ io.on('connection', (s) => {
   });
 
   // Fine brano: il client segnala, il server avanza solo se il qid coincide (evita doppio skip)
-  s.on('ended', (qid) => {
+  // Può segnalarlo chiunque sia in stanza: è un fatto, non un comando (utile se il telefono dell'Host è in background)
+  s.on('ended', async (qid) => {
     const r = ctx();
-    if (!can(r) || r.queue[r.index]?.qid !== qid) return;
+    if (!r || r.suggesting || r.queue[r.index]?.qid !== qid) return;
+    if (r.index + 1 < r.queue.length) { go(r, r.index + 1); return broadcast(r); }
+    if (r.autoplay) {
+      r.suggesting = true;
+      try {
+        const t = await suggest(r);
+        if (t && r.queue[r.index]?.qid === qid) { r.queue.push(t); go(r, r.queue.length - 1); return broadcast(r); }
+      } catch (e) { console.error('Suggerimento:', e.message); }
+      finally { r.suggesting = false; }
+    }
     go(r, r.index + 1);
     broadcast(r);
   });
@@ -255,6 +300,12 @@ io.on('connection', (s) => {
     const r = ctx();
     if (!r || r.hostId !== s.data.clientId) return;
     r.shared = !r.shared;
+    broadcast(r);
+  });
+  s.on('toggleAutoplay', () => {
+    const r = ctx();
+    if (!r || r.hostId !== s.data.clientId) return;
+    r.autoplay = !r.autoplay;
     broadcast(r);
   });
   s.on('transferHost', (targetId) => {

@@ -31,17 +31,17 @@ export function PlaylistPanel({ pl, name, note, canControl, onQueue }) {
   const [newName, setNewName] = useState('');
   const { lists, active } = pl;
   return (
-    <div className="space-y-3 rounded-xl bg-neutral-900 p-4">
+    <div className="space-y-3">
       <h3 className="font-semibold">Playlist di {name}</h3>
       <form
         onSubmit={(e) => { e.preventDefault(); if (newName.trim()) { pl.create(newName); setNewName(''); } }}
         className="flex gap-2"
       >
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Nuova playlist…" className="flex-1 rounded-full bg-neutral-800 px-4 py-2 text-sm outline-none" />
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Nuova playlist…" className="flex-1 rounded-full bg-white/10 px-4 py-2 text-sm outline-none" />
         <button className="rounded-full bg-emerald-500 p-2 text-black"><Plus className="h-4 w-4" /></button>
       </form>
       {lists.length > 0 && (
-        <select value={active?.id || ''} onChange={(e) => pl.setActiveId(e.target.value)} className="w-full rounded bg-neutral-800 px-3 py-2 text-sm">
+        <select value={active?.id || ''} onChange={(e) => pl.setActiveId(e.target.value)} className="w-full rounded bg-white/10 px-3 py-2 text-sm">
           {lists.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.tracks.length})</option>)}
         </select>
       )}
@@ -50,7 +50,7 @@ export function PlaylistPanel({ pl, name, note, canControl, onQueue }) {
         <>
           <div className="flex gap-2 text-xs">
             {canControl && active.tracks.length > 0 && (
-              <button onClick={() => onQueue(active.tracks)} className="rounded-full bg-neutral-800 px-3 py-1 hover:bg-neutral-700">Aggiungi tutta in coda</button>
+              <button onClick={() => onQueue(active.tracks)} className="rounded-full bg-white/10 px-3 py-1 hover:bg-white/20">Aggiungi tutta in coda</button>
             )}
             <button onClick={() => confirm(`Eliminare la playlist "${active.name}"?`) && pl.remove(active.id)} className="ml-auto text-neutral-500 hover:text-red-400">Elimina playlist</button>
           </div>

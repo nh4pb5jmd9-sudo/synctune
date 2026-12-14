@@ -19,8 +19,8 @@ export default function Home() {
   };
 
   return (
-    <main className="min-h-screen grid place-items-center bg-gradient-to-b from-emerald-900/40 to-neutral-950 p-6">
-      <div className="w-full max-w-md text-center space-y-6">
+    <main className="min-h-screen grid place-items-center p-6">
+      <div className="glass w-full max-w-md space-y-6 p-8 text-center">
         <div className="mx-auto w-16 h-16 rounded-2xl bg-emerald-500 grid place-items-center">
           <Music2 className="w-8 h-8 text-black" />
         </div>
@@ -30,7 +30,7 @@ export default function Home() {
           value={name}
           onChange={(e) => setN(e.target.value)}
           placeholder="Il tuo nome"
-          className="w-full rounded-full bg-neutral-800 px-5 py-3 outline-none focus:ring-2 ring-emerald-500"
+          className="w-full rounded-full bg-white/10 px-5 py-3 outline-none focus:ring-2 ring-emerald-500"
         />
         <button
           onClick={create}
